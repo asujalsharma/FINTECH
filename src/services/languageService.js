@@ -1082,6 +1082,12 @@ export const DICTIONARY = {
     pa: 'ਭੁਗਤਾਨ ਸਰੋਤ',
     bn: 'পেমেন্ট উৎস',
   },
+  'paid for': {
+    en: 'Paid For',
+    hi: 'के लिए भुगतान',
+    pa: 'ਲਈ ਭੁਗਤਾਨ',
+    bn: 'এর জন্য অর্থ প্রদান',
+  },
   'no transactions found': {
     en: 'No Transactions Found',
     hi: 'कोई लेनदेन नहीं मिला',
@@ -1161,6 +1167,30 @@ export const DICTIONARY = {
     hi: 'भुगतान की अंतिम तिथि',
     pa: 'ਭੁਗਤਾਨ ਦੀ ਆਖਰੀ ਮਿਤੀ',
     bn: 'পেমেন্টের শেষ তারিখ',
+  },
+  credit: {
+    en: 'Credit',
+    hi: 'क्रेडिट',
+    pa: 'ਕ੍ਰੈਡਿਟ',
+    bn: 'ক্রেডিট',
+  },
+  debit: {
+    en: 'Debit',
+    hi: 'डेबिट',
+    pa: 'ਡੈਬਿਟ',
+    bn: 'ডেবিট',
+  },
+  'txn type': {
+    en: 'Txn Type',
+    hi: 'लेन-देन प्रकार',
+    pa: 'ਲੈਣ-ਦੇਣ ਦੀ ਕਿਸਮ',
+    bn: 'লেনদেনের ধরন',
+  },
+  'transaction type': {
+    en: 'Transaction Type',
+    hi: 'लेन-देन प्रकार',
+    pa: 'ਲੈਣ-ਦੇਣ ਦੀ ਕਿਸਮ',
+    bn: 'লেনদেনের ধরন',
   },
 };
 

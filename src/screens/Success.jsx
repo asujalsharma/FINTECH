@@ -32,6 +32,8 @@ const Success = ({ navigation, route }) => {
     commissionDiscount,
     originalAmount,
     paymentMethod,
+    item,
+    data: routeData,
   } = route.params || {};
 
   const isTopup = from === 'wallet-topup' || from === 'zaakpay-wallet-topup';
@@ -81,6 +83,9 @@ const Success = ({ navigation, route }) => {
     res?.voucher_code ||
     res?.operator_ref_id ||
     res?.code ||
+    item?.pin ||
+    item?.recharge_code ||
+    item?.voucher_code ||
     '';
 
   const copyToClipboard = (text, label = 'Information') => {
@@ -93,34 +98,87 @@ const Success = ({ navigation, route }) => {
     }
   };
 
-  let rawStatus =
-    route?.params?.status ||
+  // Inspect item.status first from every possible location
+  const rawItemStatus =
+    item?.status ||
+    routeData?.status ||
+    route?.params?.item?.status ||
+    res?.item?.status ||
+    res?.Data?.item?.status ||
+    res?.data?.item?.status ||
+    res?.Data?.data?.status ||
     res?.Data?.status ||
     res?.data?.status ||
-    res?.Data?.Status ||
-    res?.data?.Status ||
-    res?.status ||
-    res?.Status;
+    route?.params?.status ||
+    res?.status;
+
+  let rawStatus =
+    rawItemStatus !== undefined
+      ? rawItemStatus
+      : res?.Data?.Status ?? res?.data?.Status ?? res?.Status;
 
   let status = 'Success';
+
+  // 1. Check for explicit error flags or failed error codes
+  const hasErrorFlag =
+    res?.error ||
+    res?.Data?.error ||
+    res?.err_code ||
+    res?.Data?.err_code ||
+    res?.Status === false ||
+    res?.status === false ||
+    (res?.ResponseStatus !== undefined && res?.ResponseStatus !== 1);
+
   if (typeof rawStatus === 'boolean') {
     status = rawStatus ? 'Success' : 'Failed';
   } else if (typeof rawStatus === 'string') {
-    const sLower = rawStatus.toLowerCase();
-    if (sLower.includes('fail') || sLower.includes('error') || sLower.includes('reject') || sLower.includes('cancel')) {
+    const sLower = rawStatus.toLowerCase().trim();
+    if (
+      sLower.includes('fail') ||
+      sLower.includes('error') ||
+      sLower.includes('reject') ||
+      sLower.includes('cancel')
+    ) {
       status = 'Failed';
-    } else if (sLower.includes('pend') || sLower.includes('process') || sLower.includes('wait')) {
+    } else if (
+      sLower.includes('pend') ||
+      sLower.includes('process') ||
+      sLower.includes('wait')
+    ) {
       status = 'Pending';
+    } else if (sLower.includes('success') || sLower.includes('done') || sLower.includes('ok')) {
+      status = 'Success';
     } else {
       status = 'Success';
     }
   }
 
-  const remarksLower = (res?.Remarks || res?.Remark || res?.message || '').toLowerCase();
-  if (remarksLower.includes('fail') || remarksLower.includes('reject') || remarksLower.includes('error')) {
+  // 2. Remarks check
+  const remarksLower = (
+    res?.Remarks ||
+    res?.Remark ||
+    res?.message ||
+    item?.remarks ||
+    item?.remark ||
+    ''
+  ).toLowerCase();
+
+  if (
+    remarksLower.includes('fail') ||
+    remarksLower.includes('reject') ||
+    remarksLower.includes('error')
+  ) {
     status = 'Failed';
-  } else if (remarksLower.includes('pending') || remarksLower.includes('processing')) {
+  } else if (
+    remarksLower.includes('pending') ||
+    remarksLower.includes('processing')
+  ) {
     status = 'Pending';
+  }
+
+  // 3. If explicit error flag was set, override to Failed
+  if (hasErrorFlag) {
+    status = 'Failed';
   }
 
   const isSuccess = status === 'Success';

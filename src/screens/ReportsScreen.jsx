@@ -13,6 +13,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { useSelector } from 'react-redux';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
@@ -111,6 +112,43 @@ const getTheme = (isDark) => ({
   emptySubtitle: isDark ? 'rgba(255, 255, 255, 0.75)' : '#64748B',
 });
 
+/**
+ * Normalizes any transaction status strictly to:
+ * - 'SUCCESS'
+ * - 'PENDING'
+ * - 'FAILED' (all other statuses come under FAILED)
+ */
+export const normalizeReportStatus = (statusStr, fallbackType) => {
+  const s = String(statusStr || fallbackType || '').trim().toLowerCase();
+
+  // 1. SUCCESS
+  if (
+    s === 'success' ||
+    s === 'successful' ||
+    s === 'credit' ||
+    s === 'done' ||
+    s === 'completed' ||
+    s === 'ok'
+  ) {
+    return 'SUCCESS';
+  }
+
+  // 2. PENDING
+  if (
+    s.includes('pend') ||
+    s.includes('process') ||
+    s.includes('wait') ||
+    s.includes('queued') ||
+    s === 'in-progress'
+  ) {
+    return 'PENDING';
+  }
+
+  // 3. ALL OTHER will also come under FAILED
+  // (e.g. 'error', 'failed', 'failure', 'rejected', 'debit', 'cancelled', 'refunded', '', etc.)
+  return 'FAILED';
+};
+
 const ReportsScreen = () => {
   const { t } = useLanguage();
   const navigation = useNavigation();
@@ -142,6 +180,8 @@ const ReportsScreen = () => {
 
   const [data, setData] = useState({});
   const [Ledger, setLedger] = useState([]);
+  const [recentRecharges, setRecentRecharges] = useState([]);
+  const [cachedHistory, setCachedHistory] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
 
   const [showFromPicker, setShowFromPicker] = useState(false);
@@ -164,12 +204,30 @@ const ReportsScreen = () => {
     }).start();
   };
 
-  // Fetch Mobile/DTH/Bill data
+  // Fetch Mobile/DTH/Bill data + Last Recharges + AsyncStorage Cache
   const fetchCombinedHistory = useCallback(async () => {
     try {
-      const res = await getData('api/user/combined-history');
+      const [res, lastRechargeRes, localCachedStr] = await Promise.all([
+        getData('api/user/combined-history'),
+        getData('api/cyrus/last-recharge?type=Recharge').catch(() => null),
+        AsyncStorage.getItem('@recent_recharge_history').catch(() => null),
+      ]);
       console.log('Combined History Response:', res);
       setData(res);
+
+      if (lastRechargeRes?.Status && Array.isArray(lastRechargeRes?.Data)) {
+        setRecentRecharges(lastRechargeRes.Data);
+      }
+      if (localCachedStr) {
+        try {
+          const parsed = JSON.parse(localCachedStr);
+          if (Array.isArray(parsed)) {
+            setCachedHistory(parsed);
+          }
+        } catch (e) {
+          console.log('Error parsing cached history:', e);
+        }
+      }
       return res;
     } catch (err) {
       console.log('Error fetching combined history:', err);
@@ -264,14 +322,26 @@ const ReportsScreen = () => {
 
     // CREDIT/DEBIT FILTER ONLY FOR LEDGER
     if (txnType.trim() !== '' && activeTab === 'Ledger') {
-      filtered = filtered.filter(item => item.txnType === txnType);
+      filtered = filtered.filter(item => {
+        const itemType = String(item.txnType || item.type || '').trim().toLowerCase();
+        if (itemType) {
+          return itemType === txnType.toLowerCase();
+        }
+        if (item.openingBalance !== undefined && item.closingBalance !== undefined) {
+          const isItemCredit = Number(item.closingBalance) > Number(item.openingBalance);
+          return txnType.toLowerCase() === 'credit' ? isItemCredit : !isItemCredit;
+        }
+        return txnType.toLowerCase() === 'debit';
+      });
     }
 
-    // Status filter (only for mobile/dth/bill)
+    // Status filter (strictly SUCCESS / FAILED / PENDING - for mobile/dth/bill only)
     if (status.trim() !== '' && activeTab !== 'Ledger') {
-      filtered = filtered.filter(item =>
-        item.status?.toLowerCase().includes(status.toLowerCase()),
-      );
+      const targetStatus = status.trim().toUpperCase();
+      filtered = filtered.filter(item => {
+        const itemStatus = normalizeReportStatus(item.status);
+        return itemStatus === targetStatus;
+      });
     }
 
     // Date filters
@@ -285,41 +355,232 @@ const ReportsScreen = () => {
     setFilteredList(filtered);
   };
 
-  // Status Badge Helper (theme-aware)
+  // Status Badge Helper (theme-aware: strictly only SUCCESS, FAILED, PENDING)
   const renderStatusBadge = (statusStr, type) => {
-    const s = String(statusStr || type || '').toUpperCase();
-    const isSuccess = s === 'SUCCESS' || s === 'CREDIT';
-    const isFailed = s === 'FAILED' || s === 'DEBIT';
+    if (!statusStr && !type) return null;
+    const s = normalizeReportStatus(statusStr, type);
+    const isSuccess = s === 'SUCCESS';
+    const isPending = s === 'PENDING';
 
     let textColor, bgColor, borderColor;
     if (isDark) {
-      textColor = isSuccess ? '#22C55E' : isFailed ? '#EF4444' : '#F59E0B';
+      textColor = isSuccess ? '#22C55E' : isPending ? '#F59E0B' : '#EF4444';
       bgColor = isSuccess
         ? 'rgba(34, 197, 94, 0.16)'
-        : isFailed
-        ? 'rgba(239, 68, 68, 0.16)'
-        : 'rgba(245, 158, 11, 0.16)';
+        : isPending
+        ? 'rgba(245, 158, 11, 0.16)'
+        : 'rgba(239, 68, 68, 0.16)';
       borderColor = isSuccess
         ? 'rgba(34, 197, 94, 0.35)'
-        : isFailed
-        ? 'rgba(239, 68, 68, 0.35)'
-        : 'rgba(245, 158, 11, 0.35)';
+        : isPending
+        ? 'rgba(245, 158, 11, 0.35)'
+        : 'rgba(239, 68, 68, 0.35)';
     } else {
-      textColor = isSuccess ? '#15803D' : isFailed ? '#DC2626' : '#B45309';
-      bgColor = isSuccess ? '#DCFCE7' : isFailed ? '#FEE2E2' : '#FEF3C7';
-      borderColor = isSuccess ? '#86EFAC' : isFailed ? '#FCA5A5' : '#FCD34D';
+      textColor = isSuccess ? '#15803D' : isPending ? '#B45309' : '#DC2626';
+      bgColor = isSuccess ? '#DCFCE7' : isPending ? '#FEF3C7' : '#FEE2E2';
+      borderColor = isSuccess ? '#86EFAC' : isPending ? '#FCD34D' : '#FCA5A5';
     }
 
     return (
       <View style={[styles.statusBadge, { backgroundColor: bgColor, borderColor }]}>
-        <Text style={[styles.statusText, { color: textColor }]}>{s || 'PENDING'}</Text>
+        <Text style={[styles.statusText, { color: textColor }]}>{s}</Text>
+      </View>
+    );
+  };
+
+  // Transaction Type Badge Helper for Ledger (theme-aware: CREDIT vs DEBIT)
+  const renderTxnTypeBadge = (typeStr) => {
+    const raw = String(typeStr || '').trim().toLowerCase();
+    const isCredit = raw === 'credit';
+
+    let textColor, bgColor, borderColor;
+    if (isDark) {
+      textColor = isCredit ? '#22C55E' : '#EF4444';
+      bgColor = isCredit
+        ? 'rgba(34, 197, 94, 0.16)'
+        : 'rgba(239, 68, 68, 0.16)';
+      borderColor = isCredit
+        ? 'rgba(34, 197, 94, 0.35)'
+        : 'rgba(239, 68, 68, 0.35)';
+    } else {
+      textColor = isCredit ? '#15803D' : '#DC2626';
+      bgColor = isCredit ? '#DCFCE7' : '#FEE2E2';
+      borderColor = isCredit ? '#86EFAC' : '#FCA5A5';
+    }
+
+    const label = isCredit ? t('credit', 'CREDIT') : t('debit', 'DEBIT');
+
+    return (
+      <View style={[styles.statusBadge, { backgroundColor: bgColor, borderColor }]}>
+        <Text style={[styles.statusText, { color: textColor }]}>
+          {label.toUpperCase()}
+        </Text>
       </View>
     );
   };
 
   // Ledger Renderer
   const renderLedgerItem = ({ item }) => {
-    const isCredit = item.txnType === 'credit';
+    const rawType = String(item.txnType || item.type || '').trim().toLowerCase();
+    let isCredit = rawType === 'credit';
+    let isDebit = rawType === 'debit';
+    if (!isCredit && !isDebit) {
+      if (item.openingBalance !== undefined && item.closingBalance !== undefined) {
+        isCredit = Number(item.closingBalance) > Number(item.openingBalance);
+        isDebit = !isCredit;
+      } else {
+        isCredit = false;
+        isDebit = true;
+      }
+    }
+
+    // 1. Cross-reference with combined-history (mobile, dth, bbps) + last-recharge + local cache
+    const allHistory = [
+      ...(data?.Data?.mobile || data?.data?.mobile || data?.mobile || []),
+      ...(data?.Data?.dth || data?.data?.dth || data?.dth || []),
+      ...(data?.Data?.bbps || data?.data?.bbps || data?.bbps || []),
+      ...(recentRecharges || []),
+      ...(cachedHistory || []),
+    ];
+
+    let matchedRecord = null;
+    if (allHistory.length > 0) {
+      // Check exact ID match across all possible ID fields
+      const targetIds = [
+        item.txnId,
+        item.transactionId,
+        item.orderId,
+        item._id,
+        item.id,
+        item.refId,
+        item.referenceId,
+        item.rechargeId,
+      ].filter(Boolean);
+
+      if (targetIds.length > 0) {
+        matchedRecord = allHistory.find(r => {
+          const rIds = [
+            r.txnId,
+            r.transactionId,
+            r.orderId,
+            r.utr,
+            r.refId,
+            r.referenceId,
+            r.apiTxnId,
+            r.client_id,
+            r.clientTxnId,
+            r.txnid,
+            r.order_id,
+            r._id,
+            r.id,
+            r.rechargeId,
+            r.ledgerId,
+          ].filter(Boolean);
+          return targetIds.some(tid => rIds.includes(tid));
+        });
+      }
+
+      // If no exact ID match, match by timestamp (accounting for UTC vs IST offset) & amount proximity
+      if (!matchedRecord && item.createdAt) {
+        const itemTime = new Date(item.createdAt).getTime();
+        const lAmount = parseFloat(item.txnAmount || item.amount || 0);
+
+        const candidates = allHistory.filter(r => {
+          const rTimeVal = r.createdAt || r.date || r.timestamp;
+          if (!rTimeVal) return false;
+          const rAmount = parseFloat(r.amount || r.rs || r.txnAmount || 0);
+          return Math.abs(rAmount - lAmount) <= 15;
+        });
+
+        if (candidates.length > 0) {
+          const sorted = candidates
+            .map(r => {
+              const rTimeVal = r.createdAt || r.date || r.timestamp;
+              const rTime = new Date(rTimeVal).getTime();
+              const rawDiff = Math.abs(itemTime - rTime);
+              // Handle UTC vs IST difference (5.5 hrs = 19,800,000 ms)
+              const adjustedDiff = Math.min(rawDiff, Math.abs(rawDiff - 19800000));
+              return { r, diff: adjustedDiff };
+            })
+            .sort((a, b) => a.diff - b.diff);
+
+          if (sorted[0] && sorted[0].diff <= 600000) {
+            matchedRecord = sorted[0].r;
+          }
+        }
+      }
+    }
+
+    // 2. Resolve target mobile / account number
+    const targetMobile =
+      item.mobile ||
+      item.number ||
+      item.mobileNumber ||
+      item.mobile_no ||
+      item.phone ||
+      item.consumerNumber ||
+      item.account ||
+      item.customerID ||
+      item.customerId ||
+      item.target ||
+      item.targetNumber ||
+      item.rechargeNumber ||
+      item.data?.number ||
+      item.data?.mobile ||
+      item.details?.number ||
+      item.details?.mobile ||
+      item.metadata?.number ||
+      item.metadata?.mobile ||
+      item.meta?.number ||
+      item.meta?.mobile ||
+      item.txnDesc?.match(/\b[6-9]\d{9}\b/)?.[0] ||
+      item.remarks?.match(/\b[6-9]\d{9}\b/)?.[0] ||
+      item.narration?.match(/\b[6-9]\d{9}\b/)?.[0] ||
+      item.txnName?.match(/\b[6-9]\d{9}\b/)?.[0] ||
+      matchedRecord?.number ||
+      matchedRecord?.mobile ||
+      matchedRecord?.consumerNumber ||
+      matchedRecord?.customerID ||
+      matchedRecord?.account ||
+      '';
+
+    const operatorName =
+      matchedRecord?.operatorName ||
+      matchedRecord?.provider ||
+      matchedRecord?.operator ||
+      item.operatorName ||
+      item.operator ||
+      item.provider ||
+      '';
+
+    // 3. Preserve commission note e.g. "(₹0.1 commission applied)"
+    const commissionNote =
+      item.txnDesc?.match(/\(₹?[0-9.]+\s*commission\s*applied\)/i)?.[0] || '';
+
+    // 4. Format Paid For detail entry to ALWAYS include the mobile number
+    let paidForDetail = '';
+    if (targetMobile) {
+      if (operatorName) {
+        paidForDetail = `${operatorName} Recharge - ${targetMobile}${
+          commissionNote ? ` ${commissionNote}` : ''
+        }`;
+      } else {
+        paidForDetail = `Recharge - ${targetMobile}${
+          commissionNote ? ` ${commissionNote}` : ''
+        }`;
+      }
+    } else {
+      paidForDetail =
+        item.paidFor ||
+        item.txnDesc ||
+        item.description ||
+        item.remarks ||
+        'Wallet Transaction';
+    }
+
+    const titleText = operatorName
+      ? `${operatorName} Recharge`
+      : item.txnName || item.service || 'Wallet Transaction';
 
     return (
       <View
@@ -334,21 +595,72 @@ const ReportsScreen = () => {
       >
         <View style={styles.cardHeader}>
           <Text style={[styles.operator, { color: theme.textTitle }]} numberOfLines={1}>
-            {item.txnName || 'Wallet Transaction'}
+            {titleText}
           </Text>
-          {renderStatusBadge(null, item?.txnType)}
+          {renderTxnTypeBadge(isCredit ? 'credit' : 'debit')}
         </View>
 
-        {item.txnDesc ? (
-          <Text style={[styles.number, { color: theme.textSub }]}>{item.txnDesc}</Text>
+        {targetMobile ? (
+          <Text style={[styles.number, { color: theme.textSub }]}>
+            {targetMobile}
+          </Text>
         ) : null}
 
         <View style={styles.metaRow}>
-          <Text style={[styles.metaLabel, { color: theme.metaLabel }]}>Txn ID: </Text>
+          <Text style={[styles.metaLabel, { color: theme.metaLabel }]}>{t('txn id', 'Txn ID')}: </Text>
           <Text style={[styles.metaValue, { color: theme.metaValue }]} numberOfLines={1}>
             {item.txnId || 'N/A'}
           </Text>
         </View>
+
+        <View style={styles.metaRow}>
+          <Text style={[styles.metaLabel, { color: theme.metaLabel }]}>{t('txn type', 'Txn Type')}: </Text>
+          <View style={styles.inlineTypeBadge}>
+            <Icon
+              name={isCredit ? 'arrow-bottom-left' : 'arrow-top-right'}
+              size={13}
+              color={isCredit ? (isDark ? '#4ADE80' : '#15803D') : (isDark ? '#F87171' : '#DC2626')}
+              style={styles.typeIcon}
+            />
+            <Text
+              style={[
+                styles.metaValue,
+                {
+                  color: isCredit
+                    ? (isDark ? '#4ADE80' : '#15803D')
+                    : (isDark ? '#F87171' : '#DC2626'),
+                },
+              ]}
+            >
+              {isCredit ? t('credit', 'Credit') : t('debit', 'Debit')}
+            </Text>
+          </View>
+        </View>
+
+        {paidForDetail ? (
+          <View style={styles.metaRow}>
+            <Text style={[styles.metaLabel, { color: theme.metaLabel }]}>
+              {t('paid for', 'Paid For')}:{' '}
+            </Text>
+            <Text
+              style={[styles.metaValue, { color: theme.metaValue }]}
+              numberOfLines={2}
+            >
+              {paidForDetail}
+            </Text>
+          </View>
+        ) : null}
+
+        {item.paidFrom ? (
+          <View style={styles.metaRow}>
+            <Text style={[styles.metaLabel, { color: theme.metaLabel }]}>
+              {t('paid from', 'Paid From')}:{' '}
+            </Text>
+            <Text style={[styles.metaValue, { color: theme.metaValue }]}>
+              {item.paidFrom}
+            </Text>
+          </View>
+        ) : null}
 
         {(item.openingBalance !== undefined || item.closingBalance !== undefined) && (
           <View
@@ -391,14 +703,39 @@ const ReportsScreen = () => {
         )}
 
         <View style={[styles.cardFooter, { borderTopColor: theme.cardFooterBorder }]}>
-          <Text
-            style={[
-              styles.amount,
-              { color: isCredit ? theme.amountCredit : theme.amountNormal },
-            ]}
-          >
-            {isCredit ? '+' : '-'}₹{item.txnAmount}
-          </Text>
+          <View style={styles.amountContainer}>
+            <Text
+              style={[
+                styles.amount,
+                { color: isCredit ? theme.amountCredit : theme.amountNormal },
+              ]}
+            >
+              {isCredit ? '+' : '-'}₹{item.txnAmount}
+            </Text>
+            <View
+              style={[
+                styles.typePill,
+                {
+                  backgroundColor: isCredit
+                    ? (isDark ? 'rgba(34, 197, 94, 0.16)' : '#DCFCE7')
+                    : (isDark ? 'rgba(239, 68, 68, 0.16)' : '#FEE2E2'),
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.typePillText,
+                  {
+                    color: isCredit
+                      ? (isDark ? '#4ADE80' : '#15803D')
+                      : (isDark ? '#F87171' : '#DC2626'),
+                  },
+                ]}
+              >
+                {isCredit ? t('credit', 'Credit') : t('debit', 'Debit')}
+              </Text>
+            </View>
+          </View>
           <Text style={[styles.date, { color: theme.dateColor }]}>
             {item.createdAt ? new Date(item.createdAt).toLocaleString() : ''}
           </Text>
@@ -438,6 +775,13 @@ const ReportsScreen = () => {
           {item.txnId || item.transactionId || 'N/A'}
         </Text>
       </View>
+
+      {item.paidFor ? (
+        <View style={styles.metaRow}>
+          <Text style={[styles.metaLabel, { color: theme.metaLabel }]}>{t('paid for', 'Paid For')}: </Text>
+          <Text style={[styles.metaValue, { color: theme.metaValue }]}>{item.paidFor}</Text>
+        </View>
+      ) : null}
 
       {item.paidFrom ? (
         <View style={styles.metaRow}>
@@ -1107,6 +1451,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  typeBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginRight: 6,
+  },
+  typeBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  inlineTypeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  typeIcon: {
+    marginRight: 4,
+  },
   operator: {
     fontSize: 16,
     fontWeight: '800',
@@ -1191,9 +1558,24 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     marginTop: 8,
   },
+  amountContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   amount: {
     fontSize: 20,
     fontWeight: '900',
+  },
+  typePill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginLeft: 8,
+  },
+  typePillText: {
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
   },
   date: {
     fontSize: 12,

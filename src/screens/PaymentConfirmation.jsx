@@ -21,6 +21,7 @@ import {
 import Icon from 'react-native-vector-icons/Ionicons';
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
 import { useNavigation } from '@react-navigation/native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getData, postData } from '../API';
 import Balance from './Balance';
 import WalletTopupScreen from './WalletTopupScreen';
@@ -41,7 +42,6 @@ const PaymentConfirmation = ({ route }) => {
   const [mpinModalVisible, setMpinModalVisible] = useState(false);
   const [mpin, setMpin] = useState('');
   const [Cashback, setCashback] = useState();
-  const [cashbackModalVisible, setCashbackModalVisible] = useState(false);
   const [comingSoonModalVisible, setComingSoonModalVisible] = useState(false);
   const [errorModalVisible, setErrorModalVisible] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -78,6 +78,14 @@ const PaymentConfirmation = ({ route }) => {
   const commissionDiscount = Math.max(0, parseFloat(rawCommission) || 0);
 
   const netPayableAmount = Math.max(0, originalAmount - commissionDiscount);
+
+  const targetNumber =
+    operatorDetail?.Mobile ||
+    rechargeData?.number ||
+    rechargeData?.customerID ||
+    operatorDetail?.mobile ||
+    rechargeData?.mobile ||
+    '';
 
   const formattedDiscount =
     commissionDiscount % 1 === 0
@@ -137,20 +145,6 @@ const PaymentConfirmation = ({ route }) => {
         if (res?.Status || res?.success) {
           const discountData = res?.Data || res?.data;
           setCashback(discountData);
-
-          const disc = parseFloat(
-            discountData?.Cashback ??
-              discountData?.cashback ??
-              discountData?.commission ??
-              discountData?.Commission ??
-              discountData?.discount ??
-              0,
-          );
-
-          // 📌 Show popup only if discount is returned and > 0
-          if (disc > 0) {
-            setCashbackModalVisible(true);
-          }
         } else {
           console.warn('⚠️ Commission data not found');
         }
@@ -198,6 +192,17 @@ const PaymentConfirmation = ({ route }) => {
     setComingSoonModalVisible(true);
   };
 
+  const recordRecentTransaction = async record => {
+    try {
+      const existingStr = await AsyncStorage.getItem('@recent_recharge_history');
+      const existing = existingStr ? JSON.parse(existingStr) : [];
+      const updated = [record, ...existing.filter(e => e.txnId !== record.txnId)].slice(0, 50);
+      await AsyncStorage.setItem('@recent_recharge_history', JSON.stringify(updated));
+    } catch (e) {
+      console.log('Error caching recent transaction:', e);
+    }
+  };
+
   const handleProceed = async () => {
     if (!mpin.trim()) {
       Alert.alert('Please enter your MPIN');
@@ -211,13 +216,22 @@ const PaymentConfirmation = ({ route }) => {
       console.log(res);
       if (isPrePaid) {
         console.log('prepaid');
-        const res = await getData(
+        const rechargeRes = await getData(
           `api/cyrus/recharge_request?number=${operatorDetail?.Mobile}&amount=${rechargeData?.rs}&mPin=${mpin}&operator=${operatorDetail.OpCode}&circle=${operatorDetail.CircleCode}&isPrepaid=${isPrePaid}&operatorName=${operatorDetail.Operator}&type=wallet`,
         );
-        console.log(res);
-        if (res.Status && res.ResponseStatus === 1)
+        console.log(rechargeRes);
+        const txId = rechargeRes?.Data?.txnId || rechargeRes?.data?.txnId || rechargeRes?.txnId || rechargeRes?.orderId || rechargeRes?.item?.txnId || '';
+        recordRecentTransaction({
+          txnId: txId,
+          number: targetNumber,
+          mobile: targetNumber,
+          operatorName: operatorDetail?.Operator || operatorDetail?.operator_name || '',
+          amount: rechargeData?.rs || originalAmount,
+          createdAt: new Date().toISOString(),
+        });
+        if (rechargeRes.Status && rechargeRes.ResponseStatus === 1)
           navigation.navigate('Success', {
-            res,
+            res: rechargeRes,
             operatorDetail,
             rechargeData,
             from,
@@ -228,13 +242,22 @@ const PaymentConfirmation = ({ route }) => {
           });
       } else if (from === 'DTH') {
         console.log('DTH');
-        const res = await getData(
+        const dthRes = await getData(
           `api/cyrus/dth_request?number=${rechargeData?.customerID}&operator=${operatorDetail.OperatorCode}&amount=${rechargeData.amount}&mPin=${mpin}&operatorName=${operatorDetail.OperatorName}&type=wallet`,
         );
-        console.log(res);
-        if (res.Status && res.ResponseStatus === 1)
+        console.log(dthRes);
+        const txId = dthRes?.Data?.txnId || dthRes?.data?.txnId || dthRes?.txnId || dthRes?.orderId || dthRes?.item?.txnId || '';
+        recordRecentTransaction({
+          txnId: txId,
+          number: targetNumber,
+          mobile: targetNumber,
+          operatorName: operatorDetail?.OperatorName || operatorDetail?.Operator || '',
+          amount: rechargeData.amount || originalAmount,
+          createdAt: new Date().toISOString(),
+        });
+        if (dthRes.Status && dthRes.ResponseStatus === 1)
           navigation.navigate('Success', {
-            res,
+            res: dthRes,
             operatorDetail,
             rechargeData,
             from,
@@ -245,15 +268,24 @@ const PaymentConfirmation = ({ route }) => {
           });
       } else if (from === 'googleplay') {
         console.log('Google Play');
-        const res = await postData('api/cyrus/bbps/google-play?type=wallet', {
+        const gpRes = await postData('api/cyrus/bbps/google-play?type=wallet', {
           number: rechargeData?.number,
           amount: rechargeData.amount,
           mPin: mpin,
         });
-        console.log(res);
-        if (res.Status && res.ResponseStatus === 1)
+        console.log(gpRes);
+        const txId = gpRes?.Data?.txnId || gpRes?.data?.txnId || gpRes?.txnId || gpRes?.orderId || gpRes?.item?.txnId || '';
+        recordRecentTransaction({
+          txnId: txId,
+          number: targetNumber,
+          mobile: targetNumber,
+          operatorName: 'Google Play',
+          amount: rechargeData.amount || originalAmount,
+          createdAt: new Date().toISOString(),
+        });
+        if (gpRes.Status && gpRes.ResponseStatus === 1)
           navigation.navigate('Success', {
-            res,
+            res: gpRes,
             operatorDetail,
             rechargeData,
             from,
@@ -264,7 +296,7 @@ const PaymentConfirmation = ({ route }) => {
           });
       } else {
         console.log('BBPS');
-        const res = await postData(
+        const bbpsRes = await postData(
           'api/cyrus/bbps/new-bill-payment?type=wallet',
           {
             number: rechargeData.number,
@@ -279,10 +311,19 @@ const PaymentConfirmation = ({ route }) => {
             ad: operatorDetail.ad || '',
           },
         );
-        console.log(res);
-        if (res.Status && res.ResponseStatus === 1)
+        console.log(bbpsRes);
+        const txId = bbpsRes?.Data?.txnId || bbpsRes?.data?.txnId || bbpsRes?.txnId || bbpsRes?.orderId || bbpsRes?.item?.txnId || '';
+        recordRecentTransaction({
+          txnId: txId,
+          number: targetNumber,
+          mobile: targetNumber,
+          operatorName: operatorDetail.operator_name || '',
+          amount: rechargeData.amount || originalAmount,
+          createdAt: new Date().toISOString(),
+        });
+        if (bbpsRes.Status && bbpsRes.ResponseStatus === 1)
           navigation.navigate('Success', {
-            res,
+            res: bbpsRes,
             operatorDetail,
             rechargeData,
             from,
@@ -578,9 +619,31 @@ const PaymentConfirmation = ({ route }) => {
             ]}
           >
             <Text style={styles.modalTitle}>{t('enter your mpin', 'Enter your MPIN')}</Text>
-            <Text style={styles.modalSubtitle}>
-              Authorizing payment of ₹{netPayableAmount.toFixed(2)} from your wallet
-            </Text>
+
+            {/* Amount & Mobile Summary Card */}
+            <View style={styles.mpinSummaryCard}>
+              {targetNumber ? (
+                <>
+                  <View style={styles.mpinSummaryCol}>
+                    <Text style={styles.mpinSummaryLabel}>
+                      {isPrePaid ? t('mobile number', 'Mobile Number') : t('account / mobile', 'Account / Mobile')}
+                    </Text>
+                    <View style={styles.mpinSummaryValRow}>
+                      <MaterialIcon name="phone-android" size={15} color="#5f259f" style={{ marginRight: 4 }} />
+                      <Text style={styles.mpinSummaryVal} numberOfLines={1}>
+                        {targetNumber}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.mpinSummaryDivider} />
+                </>
+              ) : null}
+
+              <View style={styles.mpinSummaryCol}>
+                <Text style={styles.mpinSummaryLabel}>{t('payable amount', 'Payable Amount')}</Text>
+                <Text style={styles.mpinSummaryAmount}>₹{netPayableAmount.toFixed(2)}</Text>
+              </View>
+            </View>
 
             {commissionDiscount > 0 && (
               <View style={styles.mpinDiscountBadge}>
@@ -621,51 +684,6 @@ const PaymentConfirmation = ({ route }) => {
               <Text style={styles.proceedText}>Confirm Payment</Text>
             </TouchableOpacity>
           </Animated.View>
-        </View>
-      </Modal>
-
-      {/* Instant Discount Pop-up Modal */}
-      <Modal
-        transparent
-        visible={cashbackModalVisible}
-        animationType="fade"
-        onRequestClose={() => setCashbackModalVisible(false)}
-      >
-        <View style={styles.cashbackModalOverlay}>
-          <View style={styles.cashbackModalBox}>
-            <View style={styles.cashbackIconCircle}>
-              <MaterialIcon name="savings" size={36} color="#059669" />
-            </View>
-            <Text style={styles.cashbackModalTitle}>🎉 Instant Discount Applied!</Text>
-
-            <Text style={styles.cashbackModalAmount}>
-              You save ₹{formattedDiscount} instantly with Wallet payment!
-            </Text>
-
-            {/* Price breakdown inside modal */}
-            <View style={styles.modalBreakdownMini}>
-              <View style={styles.modalMiniRow}>
-                <Text style={styles.modalMiniLabel}>Plan / Bill Amount:</Text>
-                <Text style={styles.modalMiniVal}>₹{originalAmount.toFixed(2)}</Text>
-              </View>
-              <View style={styles.modalMiniRow}>
-                <Text style={styles.modalMiniLabelGreen}>Instant Discount:</Text>
-                <Text style={styles.modalMiniValGreen}>- ₹{commissionDiscount.toFixed(2)}</Text>
-              </View>
-              <View style={[styles.modalMiniRow, { borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: 8, marginTop: 4 }]}>
-                <Text style={styles.modalMiniLabelBold}>Net Payable:</Text>
-                <Text style={styles.modalMiniValBold}>₹{netPayableAmount.toFixed(2)}</Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              style={styles.cashbackOkBtn}
-              onPress={() => setCashbackModalVisible(false)}
-              activeOpacity={0.85}
-            >
-              <Text style={styles.cashbackOkText}>Awesome, Got It!</Text>
-            </TouchableOpacity>
-          </View>
         </View>
       </Modal>
 
@@ -1112,6 +1130,52 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
+  mpinSummaryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  mpinSummaryCol: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  mpinSummaryDivider: {
+    width: 1,
+    height: 32,
+    backgroundColor: '#CBD5E1',
+    marginHorizontal: 10,
+  },
+  mpinSummaryLabel: {
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 4,
+  },
+  mpinSummaryValRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  mpinSummaryVal: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+    letterSpacing: 0.3,
+  },
+  mpinSummaryAmount: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#5f259f',
+  },
+
   mpinDiscountBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1130,51 +1194,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  modalBreakdownMini: {
-    width: '100%',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  modalMiniRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  modalMiniLabel: {
-    fontSize: 13,
-    color: '#64748B',
-    fontWeight: '600',
-  },
-  modalMiniVal: {
-    fontSize: 13,
-    color: '#0F172A',
-    fontWeight: '700',
-  },
-  modalMiniLabelGreen: {
-    fontSize: 13,
-    color: '#059669',
-    fontWeight: '700',
-  },
-  modalMiniValGreen: {
-    fontSize: 13,
-    color: '#059669',
-    fontWeight: '800',
-  },
-  modalMiniLabelBold: {
-    fontSize: 14,
-    color: '#0F172A',
-    fontWeight: '800',
-  },
-  modalMiniValBold: {
-    fontSize: 16,
-    color: '#5f259f',
-    fontWeight: '900',
-  },
   note: {
     marginTop: 12,
     marginHorizontal: 16,
@@ -1282,16 +1301,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.2,
     shadowRadius: 12,
-  },
-
-  cashbackIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: '#EEF2FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
   },
 
   cashbackModalTitle: {

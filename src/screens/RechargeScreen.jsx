@@ -169,6 +169,17 @@ export default function RechargeScreen() {
             </TouchableOpacity>
           </View>
 
+          <View style={styles.bottomBar}>
+        <TouchableOpacity
+          style={[styles.button, mobile.length === 10 ? styles.buttonActive : styles.buttonDisabled]}
+          onPress={GetOperator}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.buttonText}>{t('proceed to select plan', 'PROCEED TO SELECT PLAN')}</Text>
+          <Icon name="arrow-forward" size={18} color="#FFF" style={{ marginLeft: 6 }} />
+        </TouchableOpacity>
+      </View>
+
           {/* Operator Notice / Disclaimer */}
           <View style={styles.disclaimerBox}>
             <Text style={styles.disclaimerText}>
@@ -196,16 +207,7 @@ export default function RechargeScreen() {
           </View>
         </View>
 
-          <View style={styles.bottomBar}>
-        <TouchableOpacity
-          style={[styles.button, mobile.length === 10 ? styles.buttonActive : styles.buttonDisabled]}
-          onPress={GetOperator}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.buttonText}>{t('proceed to select plan', 'PROCEED TO SELECT PLAN')}</Text>
-          <Icon name="arrow-forward" size={18} color="#FFF" style={{ marginLeft: 6 }} />
-        </TouchableOpacity>
-      </View>
+          
 
         
 
@@ -687,7 +689,7 @@ const styles = {
     contactItemFull: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 16, backgroundColor: '#FFFFFF', marginHorizontal: 16, marginBottom: 8, borderRadius: 15, borderWidth: 1, borderColor: '#E5EAF7' },
     contactNameFull: { fontSize: 15, fontWeight: '700', color: '#24345E' },
     contactNumberFull: { fontSize: 13, color: '#7582A0', marginTop: 2, fontWeight: '500' },
-    bottomBar: { position: 'relative', bottom: 0, left: 0, right: 0, backgroundColor: '#F4F7FF', paddingHorizontal: 16, paddingVertical: 12, paddingBottom: Platform.OS === 'ios' ? 28 : 16, },
+    bottomBar: { position: 'relative', bottom: 0, left: 0, right: 0, backgroundColor: '#ffffffff', paddingHorizontal: 16, paddingVertical: 12 },
     buttonActive: { backgroundColor: '#5f259f', shadowColor: '#5f259f' },
     buttonDisabled: { backgroundColor: '#C9D2E6', shadowColor: 'transparent' },
     disclaimerBox: {
