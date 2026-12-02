@@ -149,6 +149,24 @@ export const normalizeReportStatus = (statusStr, fallbackType) => {
   return 'FAILED';
 };
 
+/**
+ * Safely extracts an array from API fields that may occasionally be wrapped objects or undefined.
+ */
+const normalizeList = val => {
+  if (Array.isArray(val)) return val;
+  if (val && typeof val === 'object') {
+    if (Array.isArray(val.data)) return val.data;
+    if (Array.isArray(val.Data)) return val.Data;
+    if (Array.isArray(val.list)) return val.list;
+    if (Array.isArray(val.items)) return val.items;
+    if (Array.isArray(val.records)) return val.records;
+    if (Array.isArray(val.txns)) return val.txns;
+    if (Array.isArray(val.transactions)) return val.transactions;
+    if (Array.isArray(val.docs)) return val.docs;
+  }
+  return [];
+};
+
 const ReportsScreen = () => {
   const { t } = useLanguage();
   const navigation = useNavigation();
@@ -213,7 +231,7 @@ const ReportsScreen = () => {
         AsyncStorage.getItem('@recent_recharge_history').catch(() => null),
       ]);
       console.log('Combined History Response:', res);
-      setData(res);
+      setData(res && typeof res === 'object' ? res : {});
 
       if (lastRechargeRes?.Status && Array.isArray(lastRechargeRes?.Data)) {
         setRecentRecharges(lastRechargeRes.Data);
@@ -242,7 +260,7 @@ const ReportsScreen = () => {
         targetUserId ? `api/txn/list/${targetUserId}` : 'api/txn/list',
       );
       console.log('Ledger Response:', res);
-      setLedger(res?.Data || []);
+      setLedger(normalizeList(res?.Data ?? res?.data ?? res));
       return res;
     } catch (err) {
       console.log('Error fetching ledger:', err);
@@ -272,36 +290,42 @@ const ReportsScreen = () => {
   }, [fetchCombinedHistory, fetchLedgerData]);
 
   const getCurrentData = useCallback(() => {
-    if (!data) return [];
+    if (!data && activeTab !== 'Ledger') return [];
 
-    if (activeTab === 'mobile') return data?.Data?.mobile || [];
-    if (activeTab === 'dth') return data?.Data?.dth || [];
-    if (activeTab === 'bill') return data?.Data?.bbps || [];
-    if (activeTab === 'Ledger') return Ledger || [];
+    if (activeTab === 'mobile') {
+      return normalizeList(data?.Data?.mobile ?? data?.data?.mobile ?? data?.mobile);
+    }
+    if (activeTab === 'dth') {
+      return normalizeList(data?.Data?.dth ?? data?.data?.dth ?? data?.dth);
+    }
+    if (activeTab === 'bill') {
+      return normalizeList(data?.Data?.bbps ?? data?.data?.bbps ?? data?.bbps);
+    }
+    if (activeTab === 'Ledger') {
+      return normalizeList(Ledger);
+    }
 
     return [];
   }, [activeTab, data, Ledger]);
 
   useEffect(() => {
-    if (!data?.Data) return;
-
-    const current = getCurrentData();
+    const current = normalizeList(getCurrentData());
 
     const uniqueProviders = [
       ...new Set(
-        current.map(item => item.operatorName?.trim()).filter(Boolean),
+        current.map(item => item?.operatorName?.trim()).filter(Boolean),
       ),
     ];
 
     setProviderOptions(uniqueProviders);
-  }, [data, getCurrentData]);
+  }, [data, Ledger, activeTab, getCurrentData]);
 
-  const baseList = getCurrentData();
+  const baseList = normalizeList(getCurrentData());
   const currentList = filteredList.length > 0 ? filteredList : baseList;
 
   // APPLY FILTERS
   const applyFilter = () => {
-    const list = getCurrentData();
+    const list = normalizeList(getCurrentData());
     let filtered = list;
 
     // PROVIDER FILTER (ONLY for mobile/dth/bill)
@@ -436,11 +460,11 @@ const ReportsScreen = () => {
 
     // 1. Cross-reference with combined-history (mobile, dth, bbps) + last-recharge + local cache
     const allHistory = [
-      ...(data?.Data?.mobile || data?.data?.mobile || data?.mobile || []),
-      ...(data?.Data?.dth || data?.data?.dth || data?.dth || []),
-      ...(data?.Data?.bbps || data?.data?.bbps || data?.bbps || []),
-      ...(recentRecharges || []),
-      ...(cachedHistory || []),
+      ...normalizeList(data?.Data?.mobile ?? data?.data?.mobile ?? data?.mobile),
+      ...normalizeList(data?.Data?.dth ?? data?.data?.dth ?? data?.dth),
+      ...normalizeList(data?.Data?.bbps ?? data?.data?.bbps ?? data?.bbps),
+      ...normalizeList(recentRecharges),
+      ...normalizeList(cachedHistory),
     ];
 
     let matchedRecord = null;
